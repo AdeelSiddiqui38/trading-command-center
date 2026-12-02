@@ -68,6 +68,10 @@ DEFAULT_CONFIG = {
     "equity_watchlist": "AAPL,MSFT,NVDA,GOOGL",
     "equity_interval_minutes": 30,
     "auto_sync": True,
+    # Extra browser origins (e.g. "http://192.168.1.20:7777") and Host headers (e.g. "192.168.1.20:7777")
+    # allowed to call this API. Needed only when bind is not 127.0.0.1.
+    "allowed_origins": [],
+    "allowed_hosts": [],
     "repo_url": "https://github.com/AdeelSiddiqui38/trading-command-center",
     "autostart": {"gappers": True, "vibe": True, "telegram": True, "paperbot": True, "leverage": True,
                   "signal_agent": True, "momentum": True, "tactical": True},
@@ -93,6 +97,19 @@ def load_config():
 
 CFG = load_config()
 PORT = int(CFG["port"])
+
+
+def _origin_of(url):
+    p = urlparse(url or "")
+    return f"{p.scheme}://{p.netloc}" if p.scheme and p.netloc else ""
+
+
+# Only the Command Center pages may call the local API. Any other website is refused, which stops
+# pages you visit from reading state or stopping bots, and stops DNS-rebinding attacks (Host check).
+ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}",
+                   "http://127.0.0.1:8765", "http://localhost:8765",
+                   _origin_of(CFG.get("app_url"))} | set(CFG.get("allowed_origins") or [])
+ALLOWED_HOSTS = {f"127.0.0.1:{PORT}", f"localhost:{PORT}"} | {h.lower() for h in (CFG.get("allowed_hosts") or [])}
 
 
 def now_iso():
@@ -856,11 +873,20 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
+    def _guard(self):
+        """True when the request is refused: unknown Host (DNS rebinding) or a foreign browser Origin."""
+        if (self.headers.get("Host") or "").lower() not in ALLOWED_HOSTS:
+            return True
+        origin = self.headers.get("Origin")
+        return bool(origin) and origin not in ALLOWED_ORIGINS
+
     def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Allow-Private-Network", "true")
+        origin = self.headers.get("Origin")
+        if origin and origin in ALLOWED_ORIGINS:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def _json(self, obj, code=200):
         body = json.dumps(obj, default=str).encode("utf-8")
@@ -873,11 +899,15 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_OPTIONS(self):
+        if self._guard():
+            return self._json({"error": "forbidden"}, 403)
         self.send_response(204)
         self._cors()
         self.end_headers()
 
     def do_GET(self):
+        if self._guard():
+            return self._json({"error": "forbidden"}, 403)
         path = urlparse(self.path).path
         if path == "/api/state":
             return self._json(full_state())
@@ -917,6 +947,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": "not found"}, 404)
 
     def do_POST(self):
+        if self._guard():
+            return self._json({"error": "forbidden"}, 403)
         parts = urlparse(self.path).path.strip("/").split("/")
         if parts == ["api", "secrets"]:
             # Same page only: the custom header blocks other websites (CORS does not allow it) and Origin must match.
@@ -1026,6 +1058,9 @@ def main():
         return
 
     hub_log(f"BRAIN trading hub starting in {BRAIN_DIR}")
+    if (CFG.get("bind") or "127.0.0.1") not in ("127.0.0.1", "localhost"):
+        hub_log(f"WARNING: API bound to {CFG.get('bind')} - reachable from the network; "
+                "only hosts/origins listed in allowed_hosts/allowed_origins are accepted")
     # 1) take over: stop leftover copies from the old PowerShell windows (prevents
     #    'database is locked' and port 8899 clashes), plus their parent windows.
     patterns = [p for s in SERVICES for p in s.stray_patterns]

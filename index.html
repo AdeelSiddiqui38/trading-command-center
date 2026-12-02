@@ -335,6 +335,7 @@ button:active{transform:scale(.96)}
   <button class="tab active" id="tabStocks" onclick="switchTab('stocks')">Stocks — Momentum</button>
   <button class="tab" id="tabFx" onclick="switchTab('fx')">Gold & Forex</button>
   <button class="tab" id="tabBots" onclick="switchTab('bots')">🤖 Bots — Live Trades<span class="hubdot" id="hubDot"></span></button>
+  <button class="tab" id="tabResearch" onclick="switchTab('research')">🧪 Research</button>
 </div>
 
 <div id="grid">
@@ -459,6 +460,27 @@ button:active{transform:scale(.96)}
     <h2><span class="dot" style="background:var(--amber)"></span>Gappers — Ross Cameron 5 pillars <span class="count" id="gapCount">–</span>
       <span style="margin-left:auto;font-size:10px;text-transform:none;letter-spacing:0;color:var(--dim)" id="gapMeta"></span></h2>
     <div class="body" id="gapBody"></div>
+  </div>
+</div>
+
+<div id="gridResearch" style="display:none">
+  <div class="panel" id="researchBtPanel">
+    <h2><span class="dot" style="background:var(--purple)"></span>SMA Crossover Backtest (daily bars)</h2>
+    <div class="body" style="padding:10px;font-size:12px">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <input id="rsym" value="AAPL" placeholder="Symbol" style="width:100px">
+        <label>Fast <input id="rfast" type="number" value="20" min="2" style="width:60px"></label>
+        <label>Slow <input id="rslow" type="number" value="50" min="3" style="width:60px"></label>
+        <button class="mini" onclick="researchRun()">▶ Run backtest</button>
+      </div>
+      <div style="margin-top:6px;color:var(--dim);font-size:10px">Buys when the fast average crosses above the slow one, sells on the cross back. Uses one Twelve Data request. Past results do not predict future ones.</div>
+      <div id="rBtOut" style="margin-top:10px"></div>
+    </div>
+  </div>
+  <div class="panel" id="researchScanPanel">
+    <h2><span class="dot" style="background:var(--green)"></span>Watchlist Screener (technicals)
+      <button class="mini" onclick="researchScreen()">↻ screen</button></h2>
+    <div class="body" id="rScanOut"><div class="empty">Add tickers to the watchlist, then hit ↻ screen. Uses one Twelve Data request per ticker (max 8).</div></div>
   </div>
 </div>
 
@@ -1261,10 +1283,12 @@ function switchTab(t){
   document.getElementById('tabStocks').className='tab'+(t==='stocks'?' active':'');
   document.getElementById('tabFx').className='tab'+(t==='fx'?' active':'');
   document.getElementById('tabBots').className='tab'+(t==='bots'?' active':'');
+  document.getElementById('tabResearch').className='tab'+(t==='research'?' active':'');
   const lay = window.matchMedia('(max-width:900px)').matches ? 'flex' : 'grid';
   document.getElementById('grid').style.display = t==='stocks'?lay:'none';
   document.getElementById('gridFx').style.display = t==='fx'?lay:'none';
   document.getElementById('gridBots').style.display = t==='bots'?lay:'none';
+  document.getElementById('gridResearch').style.display = t==='research'?lay:'none';
   if(t==='bots') hubPoll(true);
   if(t==='fx'){
     renderFxSessions();
@@ -1665,6 +1689,70 @@ async function hubShutdown(){ if(!confirm('Stop every bot and the background hub
 function fmtDur(s){ s=+s||0; if(s<60) return Math.round(s)+'s'; if(s<3600) return Math.round(s/60)+'m'; if(s<86400) return (s/3600).toFixed(1)+'h'; return (s/86400).toFixed(1)+'d'; }
 function botOpenChart(sym){ switchTab('stocks'); try{ selectSym(cleanSym(sym)); }catch(e){} }
 setTimeout(hubPoll, 1500);
+</script>
+<script type="module">
+import { runSmaBacktest, screenSymbols, fetchDailyBars } from './research/research.js';
+
+const esc2 = (x) => String(x).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt = (v, d = 2, suf = '') => (v == null || !Number.isFinite(v)) ? '–' : v.toFixed(d) + suf;
+const tdKey = () => {
+  if (!LS.k.td) { alert('Add a Twelve Data key in ⚙ Settings first.'); return null; }
+  return LS.k.td;
+};
+
+window.researchRun = async function () {
+  const key = tdKey(); if (!key) return;
+  const sym = cleanSym(document.getElementById('rsym').value);
+  const fast = parseInt(document.getElementById('rfast').value, 10);
+  const slow = parseInt(document.getElementById('rslow').value, 10);
+  const out = document.getElementById('rBtOut');
+  if (!sym) { out.innerHTML = '<div class="empty">Enter a symbol.</div>'; return; }
+  out.innerHTML = '<div class="empty">Loading ' + esc2(sym) + ' daily bars…</div>';
+  try {
+    const bars = await fetchDailyBars(sym, key);
+    const r = runSmaBacktest(bars, { fast, slow, capital: 10000 });
+    const s = r.summary;
+    const rows = [
+      ['Trades', s.trades], ['Win rate', fmt(s.winRate, 1, '%')],
+      ['Net profit', fmt(s.netProfitPct, 2, '%') + ' ($' + fmt(s.netProfit, 0) + ')'],
+      ['Buy & hold', fmt(s.buyHoldPct, 2, '%')], ['Max drawdown', fmt(s.maxDrawdownPct, 1, '%')],
+      ['Profit factor', fmt(s.profitFactor, 2)], ['Sharpe (approx.)', fmt(s.sharpe, 2)],
+      ['Time in market', fmt(s.exposurePct, 0, '%')], ['Bars tested', s.bars],
+    ];
+    out.innerHTML = '<div style="font-weight:600;margin-bottom:6px">' + esc2(sym) + ' · SMA ' + fast + '/' + slow + ' · $10,000 start</div>'
+      + '<table style="width:100%;border-collapse:collapse">'
+      + rows.map(([k, v]) => '<tr><td style="padding:3px 6px;color:var(--dim)">' + k + '</td><td style="padding:3px 6px;text-align:right">' + esc2(v) + '</td></tr>').join('')
+      + '</table>';
+  } catch (e) {
+    out.innerHTML = '<div class="empty">⚠ ' + esc2(e.message) + '</div>';
+  }
+};
+
+window.researchScreen = async function () {
+  const key = tdKey(); if (!key) return;
+  const syms = (LS.wl || []).map(w => w.sym).slice(0, 8);
+  const out = document.getElementById('rScanOut');
+  if (!syms.length) { out.innerHTML = '<div class="empty">Your watchlist is empty. Add tickers first.</div>'; return; }
+  const barsBy = {}, errs = [];
+  for (let i = 0; i < syms.length; i++) {
+    out.innerHTML = '<div class="empty">Fetching ' + esc2(syms[i]) + ' (' + (i + 1) + '/' + syms.length + ')…</div>';
+    try { barsBy[syms[i]] = await fetchDailyBars(syms[i], key); }
+    catch (e) { errs.push(syms[i] + ': ' + e.message); }
+  }
+  const { rows, insights } = screenSymbols(barsBy);
+  if (!rows.length) { out.innerHTML = '<div class="empty">No data. ' + esc2(errs.join(' · ')) + '</div>'; return; }
+  const cell = (v, d = 2, suf = '') => '<td style="padding:3px 6px;text-align:right">' + fmt(v, d, suf) + '</td>';
+  out.innerHTML = '<div style="padding:6px 10px;font-size:11px;color:var(--dim)">'
+    + 'Up ' + insights.up + ' · Down ' + insights.down
+    + ' · Above 50-day ' + fmt(insights.above50, 0, '%') + ' · Above 200-day ' + fmt(insights.above200, 0, '%') + '</div>'
+    + '<table style="width:100%;border-collapse:collapse;font-size:12px"><tr style="color:var(--dim)">'
+    + '<th style="text-align:left;padding:3px 6px">Ticker</th><th>Price</th><th>Day</th><th>RSI</th><th>1M</th><th>3M</th><th style="text-align:left">Signals</th></tr>'
+    + rows.map(r => '<tr><td style="padding:3px 6px;font-weight:600">' + esc2(r.s) + '</td>'
+        + cell(r.p) + cell(r.c, 2, '%') + cell(r.rsi, 1) + cell(r.r1m, 1, '%') + cell(r.r3m, 1, '%')
+        + '<td style="padding:3px 6px;color:var(--amber)">' + esc2(r.sig.join(', ') || '–') + '</td></tr>').join('')
+    + '</table>'
+    + (errs.length ? '<div style="padding:6px 10px;color:var(--red);font-size:11px">⚠ ' + esc2(errs.join(' · ')) + '</div>' : '');
+};
 </script>
 </body>
 </html>
