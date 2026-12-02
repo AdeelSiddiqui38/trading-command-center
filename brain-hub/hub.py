@@ -67,7 +67,8 @@ DEFAULT_CONFIG = {
     "signal_agent_dir": os.path.join(BRAIN_DIR, "trading-signal-agent"),
     "equity_watchlist": "AAPL,MSFT,NVDA,GOOGL",
     "equity_interval_minutes": 30,
-    "auto_sync": True,
+    # Off by default: code is only pulled when you press "Sync now" (no unattended code updates).
+    "auto_sync": False,
     # Extra browser origins (e.g. "http://192.168.1.20:7777") and Host headers (e.g. "192.168.1.20:7777")
     # allowed to call this API. Needed only when bind is not 127.0.0.1.
     "allowed_origins": [],
@@ -731,6 +732,13 @@ def sync_repo():
         steps = []
         git = shutil.which("git")
         if git and os.path.isdir(os.path.join(repo, ".git")):
+            # Only pull from the repo this hub was set up for, so a swapped remote cannot feed it code.
+            url = subprocess.run([git, "-C", repo, "remote", "get-url", "origin"], capture_output=True,
+                                 stdin=subprocess.DEVNULL, text=True, timeout=30,
+                                 creationflags=0x08000000 if IS_WIN else 0).stdout.strip()
+            norm = lambda u: u.lower().rstrip("/").removesuffix(".git")
+            if norm(url) != norm(CFG["repo_url"]):
+                raise RuntimeError(f"remote is {url}, expected {CFG['repo_url']}")
             r = subprocess.run([git, "-C", repo, "pull", "--ff-only", "-q"], capture_output=True,
                                stdin=subprocess.DEVNULL, text=True, timeout=90,
                                creationflags=0x08000000 if IS_WIN else 0)
@@ -1109,7 +1117,7 @@ def main():
             time.sleep(2)
 
     threading.Thread(target=supervisor, daemon=True).start()
-    if CFG.get("auto_sync", True):
+    if CFG.get("auto_sync", False):
         threading.Timer(20.0, sync_repo).start()
     if "--no-open" not in args:
         threading.Timer(2.0, open_app).start()
