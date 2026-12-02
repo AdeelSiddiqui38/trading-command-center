@@ -30,7 +30,7 @@ Documents\BRAIN\
 2. copies `brain-hub/hub.py` and `prices.py` into `trading-hub` (a new `hub.py` runs after the next hub restart),
 3. copies `telegram_listener_v2.py` to `trading-paperbot/telegram_listener.py` and restarts that service.
 
-Only changed files are written (a `.bak` is kept). Turn off with `"auto_sync": false` in `hub_config.json`.
+Only changed files are written (a `.bak` is kept). Off by default. Set `"auto_sync": true` in `hub_config.json` to also sync 20 seconds after start. Only pulls from the repo in `repo_url`.
 Edit code in this repo, push, and the PC picks it up; don't hand-edit the copies.
 
 Stop everything: **■ Stop all bots** in the tab, or `python hub.py --stop`. Paper money only.
