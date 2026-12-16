@@ -932,6 +932,26 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == "/api/orderblocks":
+            # Order block zones + the paper bots' buys/sells for one symbol. Display only.
+            try:
+                import orderblocks
+            except Exception as e:
+                return self._json({"error": f"orderblocks.py not available ({type(e).__name__})"})
+            qs = parse_qs(urlparse(self.path).query)
+            if (qs.get("list") or [""])[0]:
+                watch = [t.strip().upper() for t in CFG["equity_watchlist"].split(",") if t.strip()]
+                traded = orderblocks.traded_symbols(CFG["bot_dir"])
+                return self._json({"symbols": sorted(set(traded + watch)), "traded": traded})
+            sym = (qs.get("symbol") or ["AAPL"])[0].upper()
+            rng = (qs.get("range") or ["5d"])[0]
+            interval = (qs.get("interval") or ["5m"])[0]
+            if rng not in ("1d", "5d", "1mo") or interval not in ("1m", "2m", "5m", "15m", "30m", "60m"):
+                return self._json({"error": "bad range or interval"}, 400)
+            try:
+                return self._json(orderblocks.build(CFG["bot_dir"], sym, rng, interval))
+            except Exception as e:
+                return self._json({"error": f"{type(e).__name__}: {e}"})
         if path == "/api/risk":
             # Read-only paper-account statistics and sizing guidance. Never places orders.
             try:
