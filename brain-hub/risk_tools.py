@@ -106,6 +106,49 @@ def deflated_sharpe(returns, n_trials: int, sr_variance: float) -> float:
     return probabilistic_sharpe(returns, expected_max_sharpe(n_trials, sr_variance))
 
 
+# ---------- paper-account summary (read-only, used by /api/risk) ----------
+
+def summarize_paper_trades(sell_pnls, starting_cash: float) -> dict:
+    """Summarise closed paper trades. `sell_pnls` is a list of realised P&L per
+    closed trade. Returns Kelly sizing and the PSR of per-trade returns
+    (return = pnl / starting cash). Advice only: nothing here trades."""
+    out = {"closed_trades": len(sell_pnls), "win_rate": None, "payoff_ratio": None,
+           "kelly": None, "half_kelly": None, "psr_vs_zero": None, "note": ""}
+    if not sell_pnls or starting_cash <= 0:
+        out["note"] = "no closed paper trades yet"
+        return out
+    wins = [p for p in sell_pnls if p > 0]
+    losses = [-p for p in sell_pnls if p < 0]
+    p_win = len(wins) / len(sell_pnls)
+    out["win_rate"] = round(p_win * 100, 1)
+    if wins and losses:
+        b = (mean(wins) / mean(losses))
+        out["payoff_ratio"] = round(b, 2)
+        f = kelly_binary(p_win, b)
+        out["kelly"] = round(f, 4)
+        out["half_kelly"] = round(fractional_kelly(f, 0.5), 4)
+    if len(sell_pnls) >= 10:
+        rets = [p / starting_cash for p in sell_pnls]
+        if len(set(rets)) > 1:
+            out["psr_vs_zero"] = round(probabilistic_sharpe(rets, 0.0), 3)
+    else:
+        out["note"] = "fewer than 10 closed trades: statistics are not reliable yet"
+    return out
+
+
+def suggested_paper_shares(prices: dict, equity: float, risk_fraction: float = 0.01,
+                           stop_pct: float = 0.05) -> dict:
+    """For each ticker, shares to buy so a stop `stop_pct` below price loses
+    `risk_fraction` of equity. Paper guidance only."""
+    out = {}
+    for ticker, price in prices.items():
+        if not price or price <= 0:
+            continue
+        stop = price * (1 - stop_pct)
+        out[ticker] = paper_position_size(equity, price, stop, risk_fraction)
+    return out
+
+
 # ---------- self-test ----------
 
 if __name__ == "__main__":

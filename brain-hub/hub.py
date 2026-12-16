@@ -932,6 +932,23 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
             return
+        if path == "/api/risk":
+            # Read-only paper-account statistics and sizing guidance. Never places orders.
+            try:
+                import risk_tools
+            except Exception as e:
+                return self._json({"error": f"risk_tools.py not available ({type(e).__name__})"})
+            eq = equity_state()
+            pf = read_json(os.path.join(CFG["bot_dir"], "portfolio.json"), {"trades": []})
+            sells = [t["pnl"] for t in (pf.get("trades") or [])
+                     if t.get("action") == "sell" and t.get("pnl") is not None]
+            watch = [t.strip().upper() for t in CFG["equity_watchlist"].split(",") if t.strip()]
+            prices = {t: EQ_PRICES[t] for t in watch if t in EQ_PRICES}
+            return self._json({
+                "paper_only": True,
+                "stats": risk_tools.summarize_paper_trades(sells, eq["starting_cash"]),
+                "suggested_shares": risk_tools.suggested_paper_shares(prices, eq["total_value"]),
+                "assumptions": {"risk_per_trade": 0.01, "stop_below_price": 0.05}})
         if path == "/api/scan":
             # Pre-market movers from Yahoo (no API key); Finnhub's free quote has no pre-market prices.
             try:
