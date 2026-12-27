@@ -378,16 +378,19 @@ button:active{transform:scale(.96)}
   </div>
 
   <div class="panel">
-    <h2><span class="dot" style="background:var(--red)"></span>Trade Log <button class="mini" onclick="openStats()">📊 Edge Stats</button> <span class="count" id="logCount">0</span></h2>
+    <h2><span class="dot" style="background:var(--red)"></span>Trade Log <button class="mini" onclick="openStats()">📊 Edge Stats</button> <button class="mini" onclick="exportLog()" title="Download every logged trade as CSV">⬇ CSV</button> <span class="count" id="logCount">0</span></h2>
     <div id="tradeForm">
       <input id="tSym" placeholder="Ticker" style="width:64px;text-transform:uppercase">
       <input id="tQty" placeholder="Shares" type="number" style="width:60px">
-      <input id="tIn" placeholder="Entry" type="number" step="0.01" style="width:70px">
+      <input id="tIn" placeholder="Entry" type="number" step="0.01" style="width:70px" oninput="renderSizer()">
+      <input id="tStop" placeholder="Stop" type="number" step="0.01" style="width:66px" oninput="renderSizer()" title="Your planned stop price">
+      <input id="tPlan" placeholder="Plan $" type="number" step="0.01" style="width:74px" title="Optional: the entry price you planned. Used to measure slippage.">
       <input id="tOut" placeholder="Exit" type="number" step="0.01" style="width:70px">
-      <select id="tSide"><option value="L">Long</option><option value="S">Short</option></select>
-      <select id="tSetup"><option>Gap&Go</option><option>Bull Flag</option><option>Micro Pullback</option><option>HOD Break</option><option>FX/Gold</option><option>Other</option></select>
+      <select id="tSide" onchange="renderSizer()"><option value="L">Long</option><option value="S">Short</option></select>
+      <select id="tSetup" onchange="renderSizer()"><option>Gap&Go</option><option>Bull Flag</option><option>Micro Pullback</option><option>HOD Break</option><option>FX/Gold</option><option>Other</option></select>
       <button onclick="logTrade()">Log</button>
     </div>
+    <div class="hint" id="sizer" style="padding:4px 10px"></div>
     <div class="body" id="logBody"></div>
   </div>
 </div>
@@ -530,11 +533,16 @@ button:active{transform:scale(.96)}
     <input id="sAN" type="password" placeholder="sk-ant-…">
     <div class="hint">Used for ✨ AI Trade Plan analysis (Claude Haiku), same as your previous screener.</div>
     <div class="hint" style="margin-top:14px;padding:8px;background:var(--panel2);border-radius:6px">🔐 <b>Key security:</b> keys are stored only in this device's browser storage and sent only to each provider's official HTTPS API — they never leave the device otherwise, so enter them once per device (Mac + phone). Use free-tier data keys and set a low monthly spend cap on your Anthropic key at console.anthropic.com. Never paste broker passwords anywhere in this app; it never asks for them. Watchlist &amp; trade log are also per-device.</div>
+    <label>Paper test: budget / risk per trade / max position / daily stop ($)</label>
+    <div style="display:flex;gap:6px">
+      <input id="pBudget" type="number" min="1"><input id="pRisk" type="number" min="1"><input id="pPos" type="number" min="1"><input id="pLoss" type="number" min="1">
+    </div>
+    <div class="hint">Used in PAPER mode. The two limits below marked "live" apply only in LIVE mode.</div>
     <label>Daily goal ($)</label>
     <input id="sGoal" type="number" value="200">
-    <label>Max daily loss ($) — hard stop</label>
+    <label>Max daily loss ($) — hard stop (live)</label>
     <input id="sLoss" type="number" value="100">
-    <label>Account risk per trade ($)</label>
+    <label>Account risk per trade ($, live)</label>
     <input id="sRisk" type="number" value="50">
     <label>🤖 Auto-scan — hands-free refresh</label>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
@@ -735,6 +743,7 @@ function openSettings(){
   const k=LS.k, a=autoCfg();
   sAV.value=k.av||''; sFH.value=k.fh||''; sAN.value=k.an||''; sTD.value=k.td||'';
   sGoal.value=k.goal||200; sLoss.value=k.loss||100; sRisk.value=k.risk||50;
+  const pp=paperPlan(); pBudget.value=pp.budget; pRisk.value=pp.risk; pPos.value=pp.maxPos; pLoss.value=pp.loss;
   uiAutoOn=a.on; paintAutoBtn();
   sAutoStart.value=a.start; sAutoEnd.value=a.end; sAutoInt.value=String(a.int);
   settingsOverlay.style.display='flex';
@@ -744,7 +753,8 @@ function saveSettings(){
   LS.k={av:sAV.value.trim(), fh:sFH.value.trim(), an:sAN.value.trim(), td:sTD.value.trim(),
         goal:+sGoal.value||200, loss:+sLoss.value||100, risk:+sRisk.value||50,
         auto:{on:uiAutoOn, start:sAutoStart.value||'07:00', end:sAutoEnd.value||'11:30', int:+sAutoInt.value||3}};
-  closeSettings(); renderPnl(); paintAutoBadge();
+  localStorage.setItem('tcc_paperplan', JSON.stringify({budget:+pBudget.value, risk:+pRisk.value, maxPos:+pPos.value, loss:+pLoss.value}));
+  closeSettings(); renderPnl(); renderLog(); renderSizer(); paintAutoBadge();
   setStatus('Settings saved ✓'+(uiAutoOn?' — auto-scan armed':''));
 }
 function setStatus(msg, spin){
@@ -1036,7 +1046,7 @@ REAL market data for ${sym} right now:
 - Day high: $${q.h.toFixed(2)}, Day low: $${q.l.toFixed(2)}, Day change: ${(q.dp||0).toFixed(1)}%
 Recent headlines:
 ${news}
-Trader risk budget per trade: $${k.risk||50}.
+Trader risk budget per trade: $${limits().risk}.
 
 Using ONLY these real numbers (never invent prices outside today's range context), respond with pure JSON, no markdown:
 {"entry":"$X.XX area","stop":"$X.XX","target":"$X.XX","setup":"name of setup","rr":"X.X:1","shares":"N shares","why":"2-3 sentences: the setup, where it sits in the day range, what invalidates it, and whether it's an A/B/C quality setup"}`;
@@ -1113,18 +1123,128 @@ function commission(brk, qty, px){
   return Math.min(Math.max(qty*0.01,4.95),9.95);
 }
 
+/* ---------- Paper test rules ---------- */
+const PAPER_DEFAULTS={budget:20000, risk:100, maxPos:2000, loss:300};
+const PAPER_STREAK=3, PAPER_MIN_PX=1, PAPER_MAX_PX=20, TEST_TRADES=100, TEST_DAYS=90;
+function paperPlan(){
+  let v={}; try{ v=JSON.parse(localStorage.getItem('tcc_paperplan')||'{}')||{}; }catch(_){}
+  const o={}; for(const k in PAPER_DEFAULTS) o[k]= +v[k]>0 ? +v[k] : PAPER_DEFAULTS[k];
+  return o;
+}
+function limits(){
+  if(tradeMode==='paper') return paperPlan();
+  const k=LS.k; return {risk:k.risk||50, loss:k.loss||100};
+}
+// Whole shares: the smaller of risk / stop distance and max position / entry.
+function sizeShares(entry, stop, side, plan){
+  const dist = side==='S' ? stop-entry : entry-stop;
+  if(!(entry>0) || !(stop>0) || !(dist>0)) return 0;
+  return Math.floor(Math.min(plan.risk/dist, plan.maxPos/entry)+1e-6);
+}
+// Why the day is over, or ''. Trades oldest first. Once hit, it stays hit.
+function dayStopReason(trades, plan){
+  let sum=0, streak=0;
+  for(const t of trades){
+    const n=tNet(t); sum+=n; streak = n<0 ? streak+1 : 0;
+    if(sum<=-plan.loss+1e-6) return 'daily stop of $'+plan.loss+' hit';
+    if(streak>=PAPER_STREAK) return PAPER_STREAK+' losses in a row';
+  }
+  return '';
+}
+function ruleBreaks(t, earlier, plan){
+  const out=[], stop=dayStopReason(earlier, plan);
+  if(stop) out.push('traded after '+stop);
+  const dist = t.side==='S' ? t.stop-t.pin : t.pin-t.stop;
+  if(!(t.stop>0)) out.push('no stop');
+  else if(!(dist>0)) out.push('stop on the wrong side');
+  else if(dist*t.qty>plan.risk+0.01) out.push('risked $'+(dist*t.qty).toFixed(0)+', limit $'+plan.risk);
+  if(t.setup!=='FX/Gold'){
+    if(t.pin*t.qty>plan.maxPos+0.01) out.push('position $'+(t.pin*t.qty).toFixed(0)+', limit $'+plan.maxPos);
+    if(t.pin<PAPER_MIN_PX||t.pin>PAPER_MAX_PX) out.push('price outside $'+PAPER_MIN_PX+'–$'+PAPER_MAX_PX);
+  }
+  return out;
+}
+function tradeR(t){
+  const risk = t.stop>0 ? Math.abs(t.pin-t.stop)*t.qty : limits().risk;
+  return risk>0 ? tNet(t)/risk : null;
+}
+function paperToday(){ return todayTrades().filter(x=>tMode(x)==='paper'); }
+function renderSizer(){
+  const el=document.getElementById('sizer');
+  if(tradeMode!=='paper'){ el.textContent=''; return; }
+  const plan=paperPlan(), done=dayStopReason(paperToday(), plan);
+  if(done){ el.innerHTML='<b class="dn">⛔ Done for today: '+esc(done)+'.</b> No new paper trades.'; return; }
+  const e=+tIn.value, st=+tStop.value;
+  if(!e||!st||tSetup.value==='FX/Gold'){ el.textContent='Paper rules: $'+plan.risk+' risk, $'+plan.maxPos+' max position, $'+plan.loss+' daily stop. Enter entry and stop to get shares.'; return; }
+  const n=sizeShares(e, st, tSide.value, plan);
+  if(!n){ el.innerHTML='<span class="dn">Check the stop: it must be below entry for a long, above for a short.</span>'; return; }
+  el.innerHTML='Max <b>'+n+' shares</b> · $'+(n*e).toFixed(0)+' in · $'+(n*Math.abs(e-st)).toFixed(0)+' at risk'
+    +(e<PAPER_MIN_PX||e>PAPER_MAX_PX?' · <span class="dn">price outside $1–$20</span>':'')
+    +' <button style="background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:2px 10px;font-size:11px" onclick="tQty.value='+n+'">Use</button>';
+}
+// One paper test = trades logged with rules on. Gate looks at the latest 100 for rule breaks.
+function testProgress(rows, plan, now){
+  const t=rows.filter(x=>tMode(x)==='paper' && Array.isArray(x.breaks) && x.setup!=='FX/Gold');
+  const net=t.reduce((s,x)=>s+tNet(x),0);
+  const start=t.length ? Math.min(...t.map(x=>+new Date(x.d))) : null;
+  return {n:t.length, start, days:start?Math.floor((now-start)/864e5):0, net, ret:net/plan.budget*100,
+    slip:t.reduce((s,x)=>s+(x.slip||0),0), slipN:t.filter(x=>x.slip!=null).length,
+    broken:t.slice(-TEST_TRADES).filter(x=>x.breaks.length).length};
+}
+// SPY price return from the last close before the test began. null when it cannot be read.
+async function spyReturn(start){
+  const key=LS.k.td; if(!key||!start) return null;
+  const etDay=ms=>new Date(ms).toLocaleDateString('en-CA',{timeZone:'America/New_York'});
+  const day=etDay(start), today=etDay(Date.now());
+  try{ const c=JSON.parse(localStorage.getItem('tcc_spy')||'null'); if(c&&c.day===day&&c.today===today) return c.ret; }catch(_){}
+  try{
+    const r=await fetch('https://api.twelvedata.com/time_series?symbol=SPY&interval=1day&outputsize=5000&start_date='+etDay(start-10*864e5)+'&apikey='+encodeURIComponent(key));
+    const v=(await r.json()).values; if(!Array.isArray(v)) return null;
+    const before=v.find(x=>x.datetime.slice(0,10)<day); // newest first
+    if(!before||!(+before.close>0)||!(+v[0].close>0)) return null;
+    const ret=(+v[0].close/+before.close-1)*100;
+    localStorage.setItem('tcc_spy', JSON.stringify({day,today,ret}));
+    return ret;
+  }catch(_){ return null; }
+}
+function gateHtml(p, spy){
+  const row=(ok,txt)=>'<div>'+(ok?'✅':'⬜')+' '+txt+'</div>', sg=v=>(v>=0?'+':'')+v.toFixed(2)+'%';
+  const checks=[
+    [p.n>=TEST_TRADES, p.n+' / '+TEST_TRADES+' trades'],
+    [p.days>=TEST_DAYS, p.days+' / '+TEST_DAYS+' days'],
+    [p.n>0&&p.broken===0, p.broken+' trades broke a rule (latest '+TEST_TRADES+')'],
+    [p.n>0&&p.net>0, 'Return after fees '+sg(p.ret)],
+    [p.n>0&&spy!=null&&p.ret>spy, spy==null?'SPY not loaded (needs a Twelve Data key and at least one trade)':'SPY over the same dates '+sg(spy)+' (price only)'],
+  ];
+  const pass=checks.every(c=>c[0]);
+  return '<b>'+(pass?'Paper test passed. Encouraging, not proof: real fills are usually worse.':'🎓 Paper test: stay on paper until all five pass')+'</b>'
+    +checks.map(c=>row(...c)).join('')
+    +(p.slipN?'<div>Entry slippage: $'+p.slip.toFixed(2)+' over '+p.slipN+' trades</div>':'');
+}
+function exportLog(){
+  const cols=['d','mode','broker','sym','side','setup','qty','plan','pin','stop','pout','pnl','comm','net','slip','breaks'];
+  const cell=v=>{ let x=v==null?'':Array.isArray(v)?v.join('; '):String(v); if(typeof v==='string'&&/^[=+\-@]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; };
+  const csv=[cols.join(',')].concat(LS.log.map(t=>cols.map(c=>cell(t[c])).join(','))).join('\r\n');
+  const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  a.download='trade-log.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
 /* ---------- Trade log & P&L discipline ---------- */
 function logTrade(){
   const sym=tSym.value.trim().toUpperCase(), qty=+tQty.value, pin=+tIn.value, pout=+tOut.value, side=tSide.value;
   if(!sym||!qty||!pin||!pout){ setStatus('⚠ Fill ticker, shares, entry, exit'); return; }
   const pnl = side==='L' ? (pout-pin)*qty : (pin-pout)*qty;
   const comm = commission(broker,qty,pin)+commission(broker,qty,pout);
-  const log=LS.log;
-  log.push({d:new Date().toISOString(), sym, qty, pin, pout, side, pnl,
+  const log=LS.log, stop=+tStop.value||null, plan=+tPlan.value||null;
+  const t={d:new Date().toISOString(), sym, qty, pin, pout, side, pnl,
             comm:+comm.toFixed(2), net:+(pnl-comm).toFixed(2),
-            broker, mode:tradeMode, setup:document.getElementById('tSetup').value});
+            broker, mode:tradeMode, setup:document.getElementById('tSetup').value, stop, plan,
+            slip: plan ? +((side==='L'?pin-plan:plan-pin)*qty).toFixed(2) : null};
+  if(tradeMode==='paper') t.breaks=ruleBreaks(t, paperToday(), paperPlan());
+  log.push(t);
   LS.log=log;
-  tSym.value=tQty.value=tIn.value=tOut.value='';
+  if(t.breaks&&t.breaks.length) setStatus('⚠ Logged with rule break: '+esc(t.breaks.join(', ')));
+  tSym.value=tQty.value=tIn.value=tOut.value=tStop.value=tPlan.value='';
   renderLog(); renderPnl();
 }
 function tNet(t){ return t.net!==undefined ? t.net : t.pnl; }
@@ -1137,6 +1257,7 @@ function todayTrades(){
   return LS.log.map((x,i)=>({...x,i})).filter(x=>new Date(x.d).toDateString()===t);
 }
 function renderLog(){
+  renderSizer();
   const rows=todayTrades().filter(x=>tMode(x)===tradeMode).reverse();
   document.getElementById('logCount').textContent=rows.length;
   const el=document.getElementById('logBody');
@@ -1144,9 +1265,10 @@ function renderLog(){
   el.innerHTML=`<table><thead><tr><th>Time</th><th>Ticker</th><th>Setup</th><th>Sh</th><th>Gross</th><th>Fees</th><th>Net</th><th>R</th><th></th></tr></thead><tbody>`+
     rows.map(x=>{
       const net=tNet(x);
-      const R = (LS.k.risk||50) ? (net/(LS.k.risk||50)).toFixed(1) : '—';
+      const rr=tradeR(x), R = rr==null ? '—' : rr.toFixed(1);
+      const bad=x.breaks&&x.breaks.length ? ` <span title="${esc(x.breaks.join(', '))}">⚠</span>` : '';
       return `<tr><td>${new Date(x.d).toLocaleTimeString('en-US',{hour:'2-digit',minute:'2-digit'})}</td>
-      <td class="tk">${x.sym}</td><td style="color:var(--dim)">${x.setup||'—'}</td><td>${x.qty}</td>
+      <td class="tk">${esc(x.sym)}${bad}</td><td style="color:var(--dim)">${x.setup||'—'}</td><td>${x.qty}</td>
       <td class="${x.pnl>=0?'up':'dn'}">${x.pnl>=0?'+':''}$${x.pnl.toFixed(2)}</td>
       <td style="color:var(--dim)">${x.comm!==undefined?'-$'+x.comm.toFixed(2):'—'}</td>
       <td class="${net>=0?'up':'dn'}" style="font-weight:700">${net>=0?'+':''}$${net.toFixed(2)}</td>
@@ -1155,7 +1277,7 @@ function renderLog(){
     }).join('')+'</tbody></table>';
 }
 function renderPnl(){
-  const k=LS.k, goal=k.goal||200, maxLoss=k.loss||100;
+  const k=LS.k, goal=k.goal||200, maxLoss=limits().loss;
   const pnl=todayTrades().filter(x=>tMode(x)===tradeMode).reduce((s,x)=>s+tNet(x),0);
   checkCooldown();
   const v=document.getElementById('pnlVal');
@@ -1193,11 +1315,11 @@ function renderStats(){
   const c=v=>`<span class="${v>=0?'up':'dn'}">${v>=0?'+':''}$${v.toFixed(2)}</span>`;
   let html=`<table style="margin-bottom:12px"><thead><tr><th>Trades</th><th>Win %</th><th>Avg Win</th><th>Avg Loss</th><th>Expectancy/trade</th><th>Total Net</th><th>Fees Paid</th></tr></thead>
   <tbody><tr><td>${s.n}</td><td class="${s.wr>=50?'up':'dn'}">${s.wr.toFixed(0)}%</td><td>${c(s.aw)}</td><td>${c(s.al)}</td><td style="font-weight:700">${c(s.exp)}</td><td style="font-weight:700">${c(s.tot)}</td><td class="dn">$${s.fees.toFixed(2)}</td></tr></tbody></table>`;
-  // graduation gate (paper only)
+  // paper test gate
   if(f==='paper'){
-    const pass = s.n>=50 && s.exp>0 && s.wr>=50;
-    html += `<div class="prime" style="${pass?'':'background:var(--panel2);color:var(--dim)'};margin:0 0 12px">
-      ${pass?'✅ GRADUATION GATE PASSED — the paper stats support going live (start small).':'🎓 Graduation gate: '+s.n+'/50 trades · win rate '+s.wr.toFixed(0)+'%/50% · expectancy '+(s.exp>0?'positive ✓':'negative ✗')+' — stay on paper until all three pass.'}</div>`;
+    const p=testProgress(LS.log, paperPlan(), Date.now());
+    html += '<div id="paperGate" style="background:var(--panel2);line-height:1.6;padding:10px;border-radius:6px;margin:0 0 12px">'+gateHtml(p, null)+'</div>';
+    spyReturn(p.start).then(v=>{ const g=document.getElementById('paperGate'); if(g&&v!=null) g.innerHTML=gateHtml(p, v); });
   }
   // breakdowns
   const dims=[
@@ -1220,6 +1342,12 @@ function renderStats(){
 /* ---------- Consecutive-loss cooldown ---------- */
 function checkCooldown(){
   const rows=todayTrades().filter(x=>tMode(x)===tradeMode);
+  if(tradeMode==='paper'){
+    const why=dayStopReason(rows, paperPlan()), b=document.getElementById('cooldownBanner');
+    b.style.display=why?'block':'none';
+    if(why) b.textContent='⛔ DONE FOR TODAY: '+why+'. No more paper trades until tomorrow.';
+    return;
+  }
   let streak=0;
   for(let i=rows.length-1;i>=0;i--){ if(tNet(rows[i])<0) streak++; else break; }
   const el=document.getElementById('cooldownBanner');
@@ -1405,7 +1533,7 @@ REAL data for ${f.name} (${tdSym}) right now:
 - Last: ${(+q.close).toFixed(f.dec)}, Open: ${(+q.open).toFixed(f.dec)}, Prev close: ${(+q.previous_close).toFixed(f.dec)}
 - Day high: ${(+q.high).toFixed(f.dec)}, Day low: ${(+q.low).toFixed(f.dec)}, Day change: ${(+q.percent_change).toFixed(2)}%
 - Time now: ${et.toLocaleTimeString('en-US')} ET (${et.toLocaleDateString('en-US',{weekday:'long'})})
-- Trader risk budget per trade: $${k.risk||50}
+- Trader risk budget per trade: $${limits().risk}
 
 Using ONLY these real numbers, respond with pure JSON, no markdown:
 {"bias":"long/short/stand-aside","entry":"level or zone","stop":"level","target":"level","rr":"X.X:1","session_note":"which session is driving price now and whether this is a good time window","why":"2-3 sentences: structure, where price sits in the day range, what invalidates the idea, A/B/C grade. If conditions are poor (dead session, mid-range chop, big news imminent), say stand-aside."}`;
