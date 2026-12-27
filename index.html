@@ -68,8 +68,8 @@ input:focus{outline:1px solid var(--blue)}
 .body::-webkit-scrollbar{width:8px}
 .body::-webkit-scrollbar-thumb{background:var(--border);border-radius:4px}
 #gapScanner{grid-row:span 2}
-#gridFx{flex:1;display:none;grid-template-columns:1fr 1.6fr 1fr;grid-template-rows:1.2fr 1fr;gap:8px;padding:8px;min-height:0}
-#fxChartPanel{grid-row:span 2}
+#gridFx{flex:1;display:none;grid-template-columns:1fr 1.6fr 1fr;grid-template-rows:1.5fr 1fr;gap:8px;padding:8px;min-height:0}
+#fxTestPanel{min-width:0}
 #fxChartWrap{flex:1;min-height:0}
 #fxChartWrap>div{height:100%!important}
 .sess-row{display:flex;justify-content:space-between;align-items:center;padding:8px 12px;border-bottom:1px solid #1a2030;font-size:12px}
@@ -119,10 +119,10 @@ tr.row:hover{background:var(--panel2);cursor:pointer}
 .hodflag{background:#0e3b21;color:var(--green);border-radius:4px;padding:0 6px;font-size:10px;font-weight:700}
 
 /* ---------- Trade log ---------- */
-#tradeForm{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border);flex-wrap:wrap;flex-shrink:0}
-#tradeForm input{width:72px}
+#tradeForm,#fxForm{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border);flex-wrap:wrap;flex-shrink:0}
+#tradeForm input,#fxForm input{width:72px}
 #tradeForm input.wide{width:90px}
-#tradeForm button{background:#0e3b21;border:1px solid #1d6b3f;color:var(--green);border-radius:6px;padding:6px 14px;font-weight:700}
+#tradeForm button,#fxForm button{background:#0e3b21;border:1px solid #1d6b3f;color:var(--green);border-radius:6px;padding:6px 14px;font-weight:700}
 .dellog{background:none;border:none;color:var(--dim)}
 .dellog:hover{color:var(--red)}
 
@@ -291,7 +291,7 @@ button:active{transform:scale(.96)}
   .tab{padding:12px 18px;font-size:13px}
   td,th{padding:9px 6px}
   .addbtn,.mini,.tvbtn,.aibtn{padding:7px 10px;font-size:12px}
-  #tradeForm input,#tradeForm select{flex:1 1 28%;width:auto}
+  #tradeForm input,#tradeForm select,#fxForm input,#fxForm select{flex:1 1 28%;width:auto}
   .card .aibtn{padding:10px}
 }
 </style>
@@ -387,7 +387,7 @@ button:active{transform:scale(.96)}
       <input id="tPlan" placeholder="Plan $" type="number" step="0.01" style="width:74px" title="Optional: the entry price you planned. Used to measure slippage.">
       <input id="tOut" placeholder="Exit" type="number" step="0.01" style="width:70px">
       <select id="tSide" onchange="renderSizer()"><option value="L">Long</option><option value="S">Short</option></select>
-      <select id="tSetup" onchange="renderSizer()"><option>Gap&Go</option><option>Bull Flag</option><option>Micro Pullback</option><option>HOD Break</option><option>FX/Gold</option><option>Other</option></select>
+      <select id="tSetup" onchange="renderSizer()"><option>Gap&Go</option><option>Bull Flag</option><option>Micro Pullback</option><option>HOD Break</option><option>Other</option></select>
       <button onclick="logTrade()">Log</button>
     </div>
     <div class="hint" id="sizer" style="padding:4px 10px"></div>
@@ -406,6 +406,23 @@ button:active{transform:scale(.96)}
       <a class="tvbtn" id="fxTvLink" href="https://www.tradingview.com/chart/?symbol=OANDA%3AXAUUSD" target="_blank" style="margin-left:auto">↗ Trade on TradingView</a>
     </h2>
     <div id="fxChartWrap"></div>
+  </div>
+
+  <div class="panel" id="fxTestPanel">
+    <h2><span class="dot" style="background:var(--red)"></span>Forex Paper Test <button class="mini" onclick="fxExport()" title="Download the forex test log as CSV">⬇ CSV</button> <span class="count" id="fxCount">0</span></h2>
+    <div id="fxForm">
+      <select id="fPair" onchange="fxSizer()"><option>EUR/USD</option><option>GBP/USD</option><option>USD/JPY</option><option>USD/CAD</option></select>
+      <select id="fSide" onchange="fxSizer()"><option value="L">Long</option><option value="S">Short</option></select>
+      <select id="fSetup"><option>NY breakout</option><option>London breakout</option><option>Other</option></select>
+      <input id="fIn" placeholder="Entry" type="number" step="0.00001" style="width:84px" oninput="fxSizer()">
+      <input id="fStop" placeholder="Stop" type="number" step="0.00001" style="width:84px" oninput="fxSizer()">
+      <input id="fUnits" placeholder="Units" type="number" step="1000" style="width:84px">
+      <input id="fPlan" placeholder="Plan" type="number" step="0.00001" style="width:84px" title="Optional: the entry price you planned. Used to measure slippage.">
+      <input id="fOut" placeholder="Exit" type="number" step="0.00001" style="width:84px">
+      <button onclick="fxLogTrade()">Log</button>
+    </div>
+    <div class="hint" id="fxSizer" style="padding:4px 10px"></div>
+    <div class="body" id="fxLogBody"></div>
   </div>
 
   <div class="panel">
@@ -427,7 +444,7 @@ button:active{transform:scale(.96)}
 
   <div class="panel">
     <h2><span class="dot" style="background:var(--purple)"></span>AI Trade Plan — <span id="fxPlanSym" style="color:#fff;text-transform:none">pick an instrument</span></h2>
-    <div class="body" id="fxPlanBody"><div class="empty">Click ✨ on any quote row for an AI plan with real prices.<br>P&L for FX trades: log them in the Stocks tab trade log with your $ result.</div></div>
+    <div class="body" id="fxPlanBody"><div class="empty">Click ✨ on any quote row for an AI plan with real prices.<br>P&L for FX trades: log them in the Forex Paper Test panel.</div></div>
   </div>
 </div>
 
@@ -1168,7 +1185,7 @@ function tradeR(t){
   const risk = t.stop>0 ? Math.abs(t.pin-t.stop)*t.qty : limits().risk;
   return risk>0 ? tNet(t)/risk : null;
 }
-function paperToday(){ return todayTrades().filter(x=>tMode(x)==='paper'); }
+function paperToday(){ return todayTrades().filter(x=>tMode(x)==='paper' && x.setup!=='FX/Gold'); }
 function renderSizer(){
   const el=document.getElementById('sizer');
   if(tradeMode!=='paper'){ el.textContent=''; return; }
@@ -1221,12 +1238,12 @@ function gateHtml(p, spy){
     +checks.map(c=>row(...c)).join('')
     +(p.slipN?'<div>Entry slippage: $'+p.slip.toFixed(2)+' over '+p.slipN+' trades</div>':'');
 }
-function exportLog(){
-  const cols=['d','mode','broker','sym','side','setup','qty','plan','pin','stop','pout','pnl','comm','net','slip','breaks'];
+function exportLog(){ csvSave(LS.log, ['d','mode','broker','sym','side','setup','qty','plan','pin','stop','pout','pnl','comm','net','slip','breaks'], 'trade-log.csv'); }
+function csvSave(rows, cols, name){
   const cell=v=>{ let x=v==null?'':Array.isArray(v)?v.join('; '):String(v); if(typeof v==='string'&&/^[=+\-@]/.test(x)) x="'"+x; return '"'+x.replace(/"/g,'""')+'"'; };
-  const csv=[cols.join(',')].concat(LS.log.map(t=>cols.map(c=>cell(t[c])).join(','))).join('\r\n');
+  const csv=[cols.join(',')].concat(rows.map(t=>cols.map(c=>cell(t[c])).join(','))).join('\r\n');
   const a=document.createElement('a'); a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
-  a.download='trade-log.csv'; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  a.download=name; a.click(); setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 
 /* ---------- Trade log & P&L discipline ---------- */
@@ -1420,6 +1437,84 @@ const FX = [
   {td:'USD/JPY', tv:'FX:USDJPY',    name:'USD/JPY', dec:3},
   {td:'USD/CAD', tv:'FX:USDCAD',    name:'USD/CAD', dec:5},
 ];
+/* ---------- Forex paper test: own log and rules, never mixed with the stock log ---------- */
+const FXT={budget:20000, risk:100, loss:300, maxPos:100000, step:1000, small:25000};
+function fxLoad(){ try{ const v=JSON.parse(localStorage.getItem('tcc_fxlog')||'[]'); return Array.isArray(v)?v:[]; }catch(_){ return []; } }
+function fxSave(v){ localStorage.setItem('tcc_fxlog', JSON.stringify(v)); }
+// US dollars: USD/JPY and USD/CAD profit is in the second currency, so divide by price.
+function fxUsd(pair, amount, px){ return pair.startsWith('USD/') ? amount/px : amount; }
+function fxNotional(pair, units, px){ return pair.startsWith('USD/') ? units : units*px; }
+function fxPip(pair){ return pair.endsWith('JPY') ? 0.01 : 0.0001; }
+function fxFee(notional){ return Math.max(notional*0.00002, 2); } // IBKR tier I: 0.2 basis points, min $2 per order
+function fxRisk(t){ return fxUsd(t.sym, (t.side==='S'?t.stop-t.pin:t.pin-t.stop)*t.qty, t.stop); }
+function fxUnits(pair, entry, stop, side){
+  if(!(entry>0)||!(stop>0)) return 0;
+  const one=fxRisk({sym:pair, side, pin:entry, stop, qty:1});
+  if(!(one>0)) return 0;
+  return Math.floor(Math.min(FXT.risk/one, FXT.maxPos/fxNotional(pair,1,entry))/FXT.step+1e-9)*FXT.step;
+}
+function fxResult(t){
+  const pnl=fxUsd(t.sym, (t.side==='S'?t.pin-t.pout:t.pout-t.pin)*t.qty, t.pout);
+  const comm=fxFee(fxNotional(t.sym,t.qty,t.pin))+fxFee(fxNotional(t.sym,t.qty,t.pout));
+  return {pnl:+pnl.toFixed(2), comm:+comm.toFixed(2), net:+(pnl-comm).toFixed(2)};
+}
+function fxBreaks(t, earlier){
+  const out=[], stop=dayStopReason(earlier, FXT);
+  if(stop) out.push('traded after '+stop);
+  const risk=t.stop>0?fxRisk(t):null, pos=fxNotional(t.sym,t.qty,t.pin);
+  if(risk==null) out.push('no stop');
+  else if(!(risk>0)) out.push('stop on the wrong side');
+  else if(risk>FXT.risk+0.01) out.push('risked $'+risk.toFixed(0)+', limit $'+FXT.risk);
+  if(pos>FXT.maxPos+0.01) out.push('position $'+pos.toFixed(0)+', limit $'+FXT.maxPos);
+  return out;
+}
+function fxToday(){ const d=new Date().toDateString(); return fxLoad().filter(t=>new Date(t.d).toDateString()===d); }
+function fxSizer(){
+  const el=document.getElementById('fxSizer'), done=dayStopReason(fxToday(), FXT);
+  if(done){ el.innerHTML='<b class="dn">⛔ Forex done for today: '+esc(done)+'.</b>'; return; }
+  const e=+fIn.value, st=+fStop.value, pair=fPair.value;
+  if(!e||!st){ el.textContent='Always paper. $'+FXT.risk+' risk, $'+FXT.maxPos.toLocaleString('en-US')+' max position, $'+FXT.loss+' daily stop or 3 losses in a row. Close by 5 pm ET.'; return; }
+  const n=fxUnits(pair, e, st, fSide.value);
+  if(!n){ el.innerHTML='<span class="dn">No size fits. Check the stop: below entry for a long, above for a short.</span>'; return; }
+  const pos=fxNotional(pair,n,e), risk=fxRisk({sym:pair,side:fSide.value,pin:e,stop:st,qty:n});
+  el.innerHTML='Max <b>'+n.toLocaleString('en-US')+' units</b> · $'+Math.round(pos).toLocaleString('en-US')+' position ('+(pos/FXT.budget).toFixed(1)+'x budget) · $'+risk.toFixed(0)+' at risk · '+(Math.abs(e-st)/fxPip(pair)).toFixed(1)+' pip stop'
+    +(pos<FXT.small?' · <span class="dn">under $25,000, fills may be worse</span>':'')
+    +' <button style="background:var(--panel2);border:1px solid var(--border);color:var(--text);border-radius:6px;padding:2px 10px;font-size:11px" onclick="fUnits.value='+n+'">Use</button>';
+}
+function fxLogTrade(){
+  const t={d:new Date().toISOString(), sym:fPair.value, side:fSide.value, setup:fSetup.value, qty:+fUnits.value, plan:+fPlan.value||null, pin:+fIn.value, stop:+fStop.value||null, pout:+fOut.value};
+  if(!(t.qty>0)||!(t.pin>0)||!(t.pout>0)){ setStatus('⚠ Fill units, entry and exit'); return; }
+  Object.assign(t, fxResult(t));
+  t.slip=t.plan ? +(((t.side==='S'?t.plan-t.pin:t.pin-t.plan)/fxPip(t.sym)).toFixed(1)) : null; // pips, positive = worse
+  t.breaks=fxBreaks(t, fxToday());
+  fxSave(fxLoad().concat(t));
+  setStatus(t.breaks.length ? '⚠ Forex logged with rule break: '+esc(t.breaks.join(', ')) : 'Forex trade logged ✓');
+  [fIn,fStop,fUnits,fPlan,fOut].forEach(x=>{x.value='';});
+  fxRender();
+}
+function fxDel(i){ const v=fxLoad(); v.splice(i,1); fxSave(v); fxRender(); }
+function fxRender(){
+  fxSizer();
+  const all=fxLoad(), el=document.getElementById('fxLogBody');
+  document.getElementById('fxCount').textContent=all.length;
+  if(!all.length){ el.innerHTML='<div class="empty">No forex paper trades yet. This log is separate from the stock test.</div>'; return; }
+  const net=all.reduce((s,t)=>s+t.net,0), days=Math.floor((Date.now()-Math.min(...all.map(t=>+new Date(t.d))))/864e5);
+  const broken=all.slice(-TEST_TRADES).filter(t=>t.breaks.length).length;
+  const checks=[[all.length>=TEST_TRADES, all.length+'/'+TEST_TRADES+' trades'],[days>=TEST_DAYS, days+'/'+TEST_DAYS+' days'],
+    [broken===0, broken+' rule breaks'],[net>0,(net>=0?'+$':'-$')+Math.abs(net).toFixed(2)+' after fees ('+(net/FXT.budget*100).toFixed(2)+'%)']];
+  const groups={}; all.forEach(t=>{ (groups[t.setup]=groups[t.setup]||[]).push(t); });
+  el.innerHTML='<div style="padding:8px 12px;line-height:1.6"><b>'+(checks.every(c=>c[0])?'Forex test passed. Encouraging, not proof.':'🎓 Forex test')+'</b> '
+    +checks.map(c=>(c[0]?'✅ ':'⬜ ')+c[1]).join(' &nbsp; ')
+    +'<br>'+Object.keys(groups).map(k=>{ const g=statLine(groups[k]); return esc(k)+': '+g.n+' trades, '+g.wr.toFixed(0)+'% wins, $'+g.exp.toFixed(2)+' per trade'; }).join(' &nbsp;|&nbsp; ')+'</div>'
+    +'<table><thead><tr><th>Date</th><th>Pair</th><th>Side</th><th>Units</th><th>Net $</th><th>R</th><th></th></tr></thead><tbody>'
+    +all.map((t,i)=>{ const k=t.stop?fxRisk(t):0;
+      return '<tr><td>'+new Date(t.d).toLocaleDateString('en-US',{month:'numeric',day:'numeric'})+'</td><td class="tk">'+esc(t.sym)
+      +(t.breaks.length?' <span title="'+esc(t.breaks.join(', '))+'">⚠</span>':'')+'</td><td>'+t.side+'</td><td>'+t.qty/1000+'k'
+      +'</td><td class="'+(t.net>=0?'up':'dn')+'">'+t.net.toFixed(2)+'</td><td>'+(k>0?(t.net/k).toFixed(1)+'R':'—')
+      +'</td><td><button class="dellog" onclick="fxDel('+i+')">✕</button></td></tr>'; }).reverse().slice(0,50).join('')+'</tbody></table>';
+}
+function fxExport(){ csvSave(fxLoad(), ['d','sym','side','setup','qty','plan','pin','stop','pout','pnl','comm','net','slip','breaks'], 'forex-paper-log.csv'); }
+
 let fxQuotes = {};   // td symbol -> quote
 let fxSel = FX[0];
 let curTab = 'stocks';
@@ -1437,7 +1532,7 @@ function switchTab(t){
   document.getElementById('gridResearch').style.display = t==='research'?lay:'none';
   if(t==='bots') hubPoll(true);
   if(t==='fx'){
-    renderFxSessions();
+    renderFxSessions(); fxRender();
     if(!document.getElementById('fxChartWrap').hasChildNodes()) fxChart(fxSel);
     if(LS.k.td && !Object.keys(fxQuotes).length) fxRefresh();
   }

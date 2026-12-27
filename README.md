@@ -100,6 +100,11 @@ limit or 3 losses in a row. Defaults: $20,000 budget, $100 risk, $2,000 max posi
 (change them in ⚙ Settings). 📊 Edge Stats tracks the test: 100 trades, 90 days, no rule breaks,
 positive after fees, and ahead of SPY. Trades live in one browser only, so use ⬇ CSV for backups.
 
+## Forex paper test (Gold & Forex tab)
+
+Always paper, with its own log and results. $20,000 budget, $100 risk, $100,000 max position, daily stop
+at -$300 or 3 losses in a row. Profit is converted to US dollars and uses IBKR forex fees. Gold is not included.
+
 ## 🤖 Bots — Live Trades tab
 
 The third tab shows the paper-trading bots running on your PC: service status
