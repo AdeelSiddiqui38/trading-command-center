@@ -93,6 +93,13 @@ them:
 
 ---
 
+## Paper test rules (PAPER mode)
+
+The Trade Log sizes shares from entry and stop, flags rule breaks, and stops the day at the daily
+limit or 3 losses in a row. Defaults: $20,000 budget, $100 risk, $2,000 max position, $300 daily stop
+(change them in ⚙ Settings). 📊 Edge Stats tracks the test: 100 trades, 90 days, no rule breaks,
+positive after fees, and ahead of SPY. Trades live in one browser only, so use ⬇ CSV for backups.
+
 ## 🤖 Bots — Live Trades tab
 
 The third tab shows the paper-trading bots running on your PC: service status
