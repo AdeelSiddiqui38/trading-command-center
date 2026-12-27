@@ -11,6 +11,7 @@ Services (all paper / simulated, nothing touches a broker):
   paperbot      Equity paper bot (asks Vibe-Trading buy/sell/hold, trades portfolio.json)
   leverage      Crypto perpetuals paper bot (trades leverage_portfolio.json)
   signal_agent  Optional Node signal agent (:3000), if its folder exists
+  autobot       Autonomous small-cap paper bot (autobot.py), simulated fills only
 
 Python standard library only. yfinance / ccxt are used for live prices when
 installed (the bots already need them).
@@ -399,6 +400,8 @@ class Service:
     def available(self):
         if not self.cwd or not os.path.isdir(self.cwd):
             return False
+        if any(os.path.isabs(a) and a.endswith(".py") and not os.path.exists(a) for a in self.cmd[1:]):
+            return False
         exe = self.cmd[0]
         return bool(os.path.exists(exe) or shutil.which(exe))
 
@@ -547,6 +550,9 @@ def build_services():
     svcs.append(Service("gappers", "Gappers scanner (Ross Cameron 5 pillars)",
                         [py, os.path.join(HUB_DIR, "gappers.py")], HUB_DIR, [r"trading-hub.gappers\.py"],
                         note="read-only scan of US small-cap gappers (Yahoo data) - never places trades"))
+    svcs.append(Service("autobot", "Auto bot (paper, decides on its own)",
+                        [py, os.path.join(HUB_DIR, "autobot.py")], HUB_DIR, [r"trading-hub.autobot\.py"],
+                        note="small-cap breakouts, simulated fills, fixed risk limits, logs every decision"))
     if os.path.isdir(sig):
         node = shutil.which("node") or "node"
         svcs.append(Service("signal_agent", "Signal agent (:3000)", [node, "server.js"], sig,
@@ -766,6 +772,14 @@ def sync_repo():
             if "gappers" in SVC:
                 threading.Thread(target=lambda: (SVC["gappers"].stop(), time.sleep(1), SVC["gappers"].start(manual=True)),
                                  daemon=True).start()
+        for name in ("orderblocks.py", "risk_tools.py", "yahoo_scan.py"):
+            if _copy_if_changed(os.path.join(src, name), os.path.join(HUB_DIR, name)):
+                changed.append(name)
+        if _copy_if_changed(os.path.join(src, "autobot.py"), os.path.join(HUB_DIR, "autobot.py")):
+            changed.append("autobot.py")
+            if "autobot" in SVC and CFG["autostart"].get("autobot", True):
+                threading.Thread(target=lambda: (SVC["autobot"].stop(), time.sleep(1), SVC["autobot"].start(manual=True)),
+                                 daemon=True).start()
         bot = CFG["bot_dir"]
         if os.path.exists(os.path.join(bot, "telegram_core.py")) and \
                 _copy_if_changed(os.path.join(src, "telegram_listener_v2.py"), os.path.join(bot, "telegram_listener.py")):
@@ -788,6 +802,14 @@ def sync_repo():
 STARTED = now_iso()
 
 
+def autobot_state():
+    try:
+        import autobot
+        return autobot.summary(CFG["bot_dir"])
+    except Exception as e:
+        return {"error": f"auto bot not available ({type(e).__name__})"}
+
+
 def full_state():
     refresh_prices()
     with FEED_LOCK:
@@ -795,7 +817,7 @@ def full_state():
     return {"hub": {"version": 1, "started": STARTED, "root": BRAIN_DIR, "logs": LOG_DIR, "sync": SYNC},
             "services": [s.info() for s in SERVICES],
             "equity": equity_state(), "leverage": leverage_state(), "signals": signals_state(),
-            "gappers": gappers_state(),
+            "gappers": gappers_state(), "autobot": autobot_state(),
             "feed": feed, "market": {"us_open": us_market_open()}}
 
 
