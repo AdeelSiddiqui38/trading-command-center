@@ -10,6 +10,7 @@ and feeds the Command Center's **🤖 Bots — Live Trades** tab at `http://127.
 | `telegram_listener_v2.py` | Installs as `trading-paperbot/telegram_listener.py`: text, **voice notes** (transcribed), screenshots, catch-up on missed messages. Needs `telegram_core.py` (your original listener, holds your Telegram keys; never committed) |
 | `Adeel's Trading Command Center.pyw` | Optional double-click launcher |
 | `autobot.py` | Auto bot: decides, enters and exits small-cap **simulated** trades. Fixed limits in code. Journal and account are in `trading-paperbot/autobot_*` |
+| `alpaca_paper.py` | Live news, prices and **paper** orders for the auto bot. Used when Alpaca paper keys are saved at `/secrets` on the NAS |
 | `setup-windows.ps1` / `setup-mac.command` | One-time setup: folders, hub, Desktop icon |
 
 ## Desktop icon (Windows)

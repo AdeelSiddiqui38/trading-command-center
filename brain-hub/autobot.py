@@ -2,8 +2,9 @@
 Auto bot: autonomous small-cap day-trading bot, PAPER ONLY
 ==========================================================
 Finds, enters and exits simulated trades on its own, and logs every decision so the
-results can be studied. There is no broker connection in this file: it cannot place a
-real order, or an IBKR paper order.
+results can be studied. With Alpaca paper keys saved, orders go to the Alpaca PAPER account
+through alpaca_paper.py. Without keys, fills are simulated here from Yahoo prices. Neither can
+place a real order.
 
 Decision (long only), on completed 1-minute bars:
   candidate   from gappers.py (price, change, relative volume, float, news = score out of 5)
@@ -11,7 +12,7 @@ Decision (long only), on completed 1-minute bars:
   stop        lowest low of the last 3 bars          target   2 x the risk
   exit        stop, target, or 15:50 ET (never held overnight)
 
-Why the results can be trusted (within limits):
+Why the simulated results can be trusted (within limits):
   - Prices are Yahoo 1-minute bars and can arrive late, so everything runs on BAR time. A signal
     on one bar can only fill on a later bar, and only scanner data from before that bar is used.
   - Fills are pessimistic: slippage on entry and stop, and if a bar touches both the stop and
@@ -222,10 +223,10 @@ def new_state():
 
 
 class Engine:
-    def __init__(self, folder, rules, tz):
+    def __init__(self, folder, rules, tz, tag=""):
         self.path = os.path.join(folder, "autobot_portfolio.json")
         self.journal_path = os.path.join(folder, "autobot_journal.jsonl")
-        self.rules, self.version, self.tz = rules, version_of(rules), tz
+        self.rules, self.version, self.tz = rules, version_of(rules) + tag, tz
         self.st = new_state()
         if os.path.exists(self.path):
             saved = read_json(self.path, None)
@@ -250,10 +251,31 @@ class Engine:
     def roll_day(self, date):
         if self.st["day"]["date"] == date:
             return
-        for p in list(self.st["open"]):
-            self.close(p, p.get("last", p["entry"]), "data ended", p.get("last_t", p["t"]))
-        self.st["orders"], self.st["watch"] = [], {}
+        self.end_simulated()
+        self.st["watch"] = {}
         self.st["day"] = {"date": date, "realized": 0.0, "streak": 0, "traded": [], "skips": {}}
+
+    def end_simulated(self):
+        """Close simulated trades at the last price seen. Trades held at a broker are not touched."""
+        for p in [p for p in self.st["open"] if not p.get("cid")]:
+            self.close(p, p.get("last", p["entry"]), "data ended", p.get("last_t", p["t"]))
+        self.st["orders"] = []
+
+    def with_news(self, sym, snap):
+        return snap
+
+    def watch(self, sym, at, snap):
+        """Add a scanner row. Returns False when the watch list is full."""
+        w = self.st["watch"].get(sym)
+        if w is None:
+            if len(self.st["watch"]) >= MAX_WATCH:
+                return False
+            w = self.st["watch"][sym] = {"seen": [], "last_t": 0}
+            self.log("watch", at, sym, reason=f"score {snap['score']}/5", change_pct=snap["chg"])
+        if not w["seen"] or w["seen"][-1][0] < at:
+            w["seen"].append([at, snap])
+            w["seen"] = w["seen"][-400:]
+        return True
 
     def see(self, gappers, now):
         """Remember scanner rows with the time they were seen, so later data never leaks backwards."""
@@ -267,17 +289,9 @@ class Engine:
             sym, p = r.get("ticker"), r.get("pillars") or {}
             if not sym or not p.get("price") or not p.get("change"):
                 continue
-            w = self.st["watch"].get(sym)
-            if w is None:
-                if len(self.st["watch"]) >= MAX_WATCH:
-                    continue
-                w = self.st["watch"][sym] = {"seen": [], "last_t": 0}
-                self.log("watch", at, sym, reason=f"score {r.get('score')}/5", change_pct=clean(r.get("chg")))
             snap = {"score": r.get("score", 0), "rvol": clean(r.get("rvol")), "float_m": clean(r.get("float_m")),
                     "chg": clean(r.get("chg")), "news": bool(r.get("news")), "headline": (r.get("news") or {}).get("title") if isinstance(r.get("news"), dict) else None}
-            if not w["seen"] or w["seen"][-1][0] < at:
-                w["seen"].append([at, snap])
-                w["seen"] = w["seen"][-400:]
+            self.watch(sym, at, self.with_news(sym, snap))
 
     def row_at(self, sym, t):
         """Latest scanner row known when the bar that started at t had closed."""
@@ -305,6 +319,8 @@ class Engine:
         for p in [p for p in self.st["open"] if p["sym"] == sym and p["t"] < b["t"]]:
             p["last"], p["last_t"] = b["c"], b["t"]
             p["best_r"] = round(max(p["best_r"], (b["h"] - p["entry"]) / p["r"]), 2)
+            if p.get("cid"):
+                continue  # the broker decides when this one exits
             hit = try_exit(p, b, minute)
             if hit:
                 self.close(p, hit[0], hit[1], b["t"])
@@ -321,11 +337,17 @@ class Engine:
                 self.log("skip", b["t"], sym, reason=why, scanner=row)
             return
         qty = size(plan["limit"], plan["stop"], plan["bar_volume"])
-        block = risk_block(self.st, sym, plan, qty) or strategy_block(row, plan, self.rules)
+        block = self.block(sym, plan, qty) or strategy_block(row, plan, self.rules)
         if block:
             return self.skip(b["t"], sym, block, plan, row, qty)
         self.log("signal", b["t"], sym, reason=why, qty=qty, plan=plan, scanner=row)
-        self.st["orders"].append(self.order(sym, plan, row, qty))
+        self.place(self.order(sym, plan, row, qty))
+
+    def block(self, sym, plan, qty):
+        return risk_block(self.st, sym, plan, qty)
+
+    def place(self, o):
+        self.st["orders"].append(o)
 
     def open(self, o, b, minute):
         sym, qty = o["sym"], o["qty"]
@@ -333,20 +355,24 @@ class Engine:
             return self.log("no fill", b["t"], sym, reason="trading gap or halt", shadow=o["shadow"])
         px = try_fill(o, b)
         # Other symbols may have moved the account since the signal, so the limits are checked again.
-        block = "" if o["shadow"] else risk_block(self.st, sym, o["plan"], qty)
+        block = "" if o["shadow"] else self.block(sym, o["plan"], qty)
         if px is None or block:
             return self.log("no fill", b["t"], sym, reason=block or "price ran past the limit", shadow=o["shadow"])
-        r = px - o["stop"]
-        p = dict(o, entry=px, r=round(r, 4), t=b["t"], target=round(px + self.rules["target_r"] * r, 4),
-                 slippage=round((px - o["plan"]["signal_px"]) * qty, 2), best_r=0.0, last=b["c"], last_t=b["t"])
-        self.st["open"].append(p)
-        if not o["shadow"]:
-            self.st["cash"] -= px * qty + fee(qty, px)
-            self.st["day"]["traded"].append(sym)
-        self.log("enter", b["t"], sym, price=px, qty=qty, stop=p["stop"], target=p["target"], shadow=o["shadow"])
+        p = self.enter(o, px, qty, b["t"], target=round(px + self.rules["target_r"] * (px - o["stop"]), 4), last=b["c"])
         hit = try_exit(p, b, minute, entry_bar=True)
         if hit:
             self.close(p, hit[0], hit[1], b["t"])
+
+    def enter(self, o, px, qty, t, **extra):
+        p = dict({**o, "last": px, **extra}, entry=px, qty=qty, r=round(max(0.01, px - o["stop"]), 4), t=t,
+                 slippage=round((px - o["plan"]["signal_px"]) * qty, 2), best_r=0.0, last_t=t)
+        self.st["open"].append(p)
+        if not p["shadow"]:
+            self.st["cash"] -= px * qty + fee(qty, px)
+            if p["sym"] not in self.st["day"]["traded"]:
+                self.st["day"]["traded"].append(p["sym"])
+        self.log("enter", t, p["sym"], price=px, qty=qty, stop=p["stop"], target=p["target"], shadow=p["shadow"])
+        return p
 
     def close(self, p, px, reason, t):
         self.st["open"].remove(p)
@@ -443,7 +469,7 @@ def summary(folder):
             "test": {"trades": len(now), "days": days, "net": round(sum(c["net"] for c in now), 2), "avg_r": round(_avg(now), 3),
                      "win_rate": round(len(wins) / len(now) * 100) if now else None,
                      "fees": round(sum(c["fees"] for c in now), 2), "slippage": round(sum(c["slippage"] for c in now), 2)},
-            "day": st["day"], "watching": sorted(st["watch"]), "open": [view(p) for p in st["open"] if not p["shadow"]],
+            "day": st["day"], "broker": st.get("broker"), "waiting": len(st.get("live_orders") or []), "watching": sorted(st["watch"]), "open": [view(p) for p in st["open"] if not p["shadow"]],
             "recent": list(reversed(st["closed"][-20:])),
             "shadow": {"trades": len(st["shadow"]), "avg_r": round(_avg(st["shadow"]), 3)},
             "review": review(st["closed"], st["shadow"], rules, version)}
@@ -456,13 +482,51 @@ def completed(bars, now):
     return [b for b in bars[:-1] if b["t"] + 60 <= now]
 
 
+def run_alpaca(alpaca_paper, keys, folder, rules, tz):
+    """Keys are saved, so Alpaca paper is used. If it fails the bot waits; it never switches source quietly."""
+    broker = alpaca_paper.Alpaca(keys)
+    eng = alpaca_paper.LiveEngine(folder, rules, tz, broker)
+    print(f"auto bot running on ALPACA PAPER, rules {eng.version}", flush=True)
+    checked = False
+    while True:
+        now, wait = time.time(), 60
+        date, minute = et(now, tz)
+        weekday = datetime.fromtimestamp(now, tz).weekday() < 5
+        try:
+            if not checked:
+                acct = broker.account()
+                if acct.get("trading_blocked") or acct.get("account_blocked"):
+                    raise alpaca_paper.Refused(403, "the paper account is blocked")
+                checked = True
+            if weekday and 4 * 60 <= minute < 16 * 60 + 5:
+                eng.roll_day(date)
+                eng.tick(read_json(GAPPERS, {}) or {})
+                wait = 10 if minute >= 9 * 60 + 25 else 30
+            elif eng.st["open"] or eng.st["orders"]:
+                eng.end_simulated()
+            eng.st["broker"] = {"ok": True, "note": "connected"}
+        except (ConnectionError, alpaca_paper.Refused) as e:
+            eng.st["broker"] = {"ok": False, "note": str(e)}
+            print("Alpaca problem:", e, flush=True)
+            wait = 15
+        eng.save()
+        time.sleep(wait)
+
+
 def main():
     cfg = read_json(CONFIG_PATH, {}) or {}
     folder = cfg.get("bot_dir") or os.path.join(os.path.dirname(HUB_DIR), "trading-paperbot")
     os.makedirs(folder, exist_ok=True)
-    tz = et_zone()
+    tz, rules = et_zone(), load_rules(cfg.get("autobot"))
+    import alpaca_paper
+    keys = alpaca_paper.load_keys()
+    if keys:
+        return run_alpaca(alpaca_paper, keys, folder, rules, tz)
     from orderblocks import fetch_bars
-    eng = Engine(folder, load_rules(cfg.get("autobot")), tz)
+    eng = Engine(folder, rules, tz)
+    if any(p.get("cid") for p in eng.st["open"]) or eng.st.get("live_orders"):
+        raise RuntimeError("trades are still open at Alpaca but its keys are missing; add them on the keys page")
+    eng.st["broker"] = None
     print(f"auto bot running, PAPER ONLY, rules {eng.version}", flush=True)
     while True:
         now = time.time()
@@ -483,12 +547,11 @@ def main():
             eng.step(data)
         elif eng.st["open"] or eng.st["orders"]:
             # The day is over and a price feed stopped early: close at the last price seen.
-            for p in list(eng.st["open"]):
-                eng.close(p, p.get("last", p["entry"]), "data ended", p.get("last_t", p["t"]))
-            eng.st["orders"] = []
+            eng.end_simulated()
         eng.save()
         time.sleep(POLL)
 
 
 if __name__ == "__main__":
-    main()
+    import autobot  # one shared copy of the module, also used by alpaca_paper
+    autobot.main()

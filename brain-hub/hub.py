@@ -11,7 +11,7 @@ Services (all paper / simulated, nothing touches a broker):
   paperbot      Equity paper bot (asks Vibe-Trading buy/sell/hold, trades portfolio.json)
   leverage      Crypto perpetuals paper bot (trades leverage_portfolio.json)
   signal_agent  Optional Node signal agent (:3000), if its folder exists
-  autobot       Autonomous small-cap paper bot (autobot.py), simulated fills only
+  autobot       Autonomous small-cap paper bot (autobot.py): Alpaca paper account or simulated fills
 
 Python standard library only. yfinance / ccxt are used for live prices when
 installed (the bots already need them).
@@ -552,7 +552,7 @@ def build_services():
                         note="read-only scan of US small-cap gappers (Yahoo data) - never places trades"))
     svcs.append(Service("autobot", "Auto bot (paper, decides on its own)",
                         [py, os.path.join(HUB_DIR, "autobot.py")], HUB_DIR, [r"trading-hub.autobot\.py"],
-                        note="small-cap breakouts, simulated fills, fixed risk limits, logs every decision"))
+                        note="small-cap breakouts, Alpaca paper or simulated fills, fixed risk limits, logs every decision"))
     if os.path.isdir(sig):
         node = shutil.which("node") or "node"
         svcs.append(Service("signal_agent", "Signal agent (:3000)", [node, "server.js"], sig,
@@ -775,8 +775,10 @@ def sync_repo():
         for name in ("orderblocks.py", "risk_tools.py", "yahoo_scan.py"):
             if _copy_if_changed(os.path.join(src, name), os.path.join(HUB_DIR, name)):
                 changed.append(name)
-        if _copy_if_changed(os.path.join(src, "autobot.py"), os.path.join(HUB_DIR, "autobot.py")):
-            changed.append("autobot.py")
+        bot_files = [n for n in ("alpaca_paper.py", "autobot.py")
+                     if _copy_if_changed(os.path.join(src, n), os.path.join(HUB_DIR, n))]
+        if bot_files:
+            changed += bot_files
             if "autobot" in SVC and CFG["autostart"].get("autobot", True):
                 threading.Thread(target=lambda: (SVC["autobot"].stop(), time.sleep(1), SVC["autobot"].start(manual=True)),
                                  daemon=True).start()
@@ -835,7 +837,7 @@ MIME = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".png": "
 # ---------------------------------------------------------------------------
 SECRETS_DIR = os.environ.get("HUB_SECRETS_DIR") or ""
 SECRET_FILES = {"telegram_api": "telegram.env", "telegram_session": "telegram_session.session",
-                "vibe_env": os.path.join("vibe-trading", ".env")}
+                "vibe_env": os.path.join("vibe-trading", ".env"), "alpaca": "alpaca.env"}
 
 
 def secrets_status():
@@ -873,6 +875,17 @@ def save_secrets(body):
             raise ValueError("The Vibe-Trading .env should contain NAME=value lines.")
         write(SECRET_FILES["vibe_env"], text.encode("utf-8"))
         saved.append("Vibe-Trading .env")
+    key, secret = str(body.get("alpaca_key") or "").strip(), str(body.get("alpaca_secret") or "").strip()
+    if key or secret:
+        if not (re.fullmatch(r"[A-Za-z0-9]{10,64}", key) and re.fullmatch(r"[A-Za-z0-9/+=_-]{20,128}", secret)):
+            raise ValueError("Enter both the Alpaca paper key ID and its secret.")
+        if key.upper().startswith("AK"):
+            raise ValueError("That looks like a live Alpaca key. Use a paper key (it starts with PK).")
+        write(SECRET_FILES["alpaca"], f"ALPACA_KEY_ID={key}\nALPACA_SECRET_KEY={secret}\n".encode())
+        saved.append("Alpaca paper keys")
+        if "autobot" in SVC and CFG["autostart"].get("autobot", True):
+            threading.Thread(target=lambda: (SVC["autobot"].stop(), time.sleep(1), SVC["autobot"].start(manual=True)),
+                             daemon=True).start()
     hub_log("keys saved to the NAS secrets folder: " + (", ".join(saved) or "nothing"))
     return saved
 
@@ -883,6 +896,8 @@ label{display:block;margin:14px 0 4px}input,textarea{width:100%;box-sizing:borde
 button{margin-top:18px;padding:10px 18px;background:#238636;color:#fff;border:0;border-radius:6px;font-size:15px}.ok{color:#3fb950}.no{color:#d29922}small{color:#8b949e}</style></head>
 <body><h2>Trading hub keys (NAS)</h2><p><small>Saved only in the private NAS folder used by the trading-hub app. Not on S:, not in GitHub, never shown again. Leave a field empty to keep what is saved.</small></p>
 <p id="st">Checking...</p>
+<label>Alpaca paper key ID <small>(starts with PK)</small></label><input id="akey" autocomplete="off">
+<label>Alpaca paper secret</label><input id="asec" type="password" autocomplete="new-password">
 <label>Telegram API ID</label><input id="id" autocomplete="off" inputmode="numeric">
 <label>Telegram API hash</label><input id="hash" autocomplete="off">
 <label>Telegram session file <small>(telegram_session.session from the PC trading-paperbot folder)</small></label><input id="sess" type="file" accept=".session">
@@ -890,12 +905,12 @@ button{margin-top:18px;padding:10px 18px;background:#238636;color:#fff;border:0;
 <button id="save">Save keys</button><p id="msg"></p>
 <script>
 const st=async()=>{const r=await (await fetch('/api/secrets/status')).json();document.getElementById('st').innerHTML=
-[['telegram_api','Telegram API'],['telegram_session','Telegram session'],['vibe_env','Vibe-Trading .env']].map(([k,n])=>`${n}: <b class="${r[k]?'ok':'no'}">${r[k]?'saved':'missing'}</b>`).join(' &middot; ')};st();
-document.getElementById('save').onclick=async()=>{const b={telegram_api_id:document.getElementById('id').value,telegram_api_hash:document.getElementById('hash').value,vibe_env_text:document.getElementById('env').value};
+[['alpaca','Alpaca paper'],['telegram_api','Telegram API'],['telegram_session','Telegram session'],['vibe_env','Vibe-Trading .env']].map(([k,n])=>`${n}: <b class="${r[k]?'ok':'no'}">${r[k]?'saved':'missing'}</b>`).join(' &middot; ')};st();
+document.getElementById('save').onclick=async()=>{const b={alpaca_key:document.getElementById('akey').value,alpaca_secret:document.getElementById('asec').value,telegram_api_id:document.getElementById('id').value,telegram_api_hash:document.getElementById('hash').value,vibe_env_text:document.getElementById('env').value};
 const f=document.getElementById('sess').files[0];if(f){const buf=new Uint8Array(await f.arrayBuffer());let s='';for(const x of buf)s+=String.fromCharCode(x);b.telegram_session_b64=btoa(s)}
 const r=await fetch('/api/secrets',{method:'POST',headers:{'Content-Type':'application/json','X-Hub-Secrets':'1'},body:JSON.stringify(b)});const j=await r.json();
 document.getElementById('msg').textContent=j.error?('Not saved: '+j.error):('Saved: '+(j.saved.join(', ')||'nothing new'));
-for(const i of ['id','hash','env'])document.getElementById(i).value='';document.getElementById('sess').value='';st()};
+for(const i of ['akey','asec','id','hash','env'])document.getElementById(i).value='';document.getElementById('sess').value='';st()};
 </script></body></html>"""
 
 
