@@ -1928,6 +1928,7 @@ function renderAuto(A){
   cnt.textContent=A.open.length+' open';
   const skips=Object.entries(d.skips||{}).map(([k,n])=>esc(k)+' ×'+n).join(', ')||'none';
   el.innerHTML='<div style="padding:10px 12px;line-height:1.7">'
+    +(A.broker?'<b>Alpaca paper:</b> <span class="'+(A.broker.ok?'up':'dn')+'">'+esc(A.broker.note)+'</span>'+(A.waiting?' · '+esc(A.waiting)+' buy orders waiting':'')+'<br>':'')
     +'<b>Test '+esc(A.version)+':</b> '+t.trades+'/100 trades · '+t.days+'/90 days · <span class="'+cl(t.net)+'">'+usd(t.net)+'</span> after fees · '+(t.win_rate==null?'–':t.win_rate+'%')+' wins · '+t.avg_r+'R average'
     +'<br><b>'+esc(d.date||'Today')+':</b> <span class="'+cl(d.realized)+'">'+usd(d.realized)+'</span> · watching '+(A.watching.map(esc).join(', ')||'nothing yet')+' · skipped: '+skips
     +'<br><b>Skipped trades, followed without money:</b> '+A.shadow.trades+' at '+A.shadow.avg_r+'R average'
@@ -1935,7 +1936,7 @@ function renderAuto(A){
     +(A.open.length?'<table><thead><tr><th>Open</th><th>Shares</th><th>Entry</th><th>Stop</th><th>Target</th><th>Last</th></tr></thead><tbody>'+A.open.map(p=>'<tr><td class="tk">'+esc(p.sym)+'</td><td>'+esc(p.qty)+'</td><td>'+px(p.entry)+'</td><td>'+px(p.stop)+'</td><td>'+px(p.target)+'</td><td>'+px(p.last)+'</td></tr>').join('')+'</tbody></table>':'')
     +(A.recent.length?'<table><thead><tr><th>Closed (ET)</th><th>Ticker</th><th>Shares</th><th>Entry</th><th>Exit</th><th>Why</th><th>Net</th><th>R</th></tr></thead><tbody>'+A.recent.map(c=>'<tr><td>'+esc(tm(c.closed))+'</td><td class="tk">'+esc(c.sym)+'</td><td>'+esc(c.qty)+'</td><td>'+px(c.entry)+'</td><td>'+px(c.exit)+'</td><td>'+esc(c.reason)+'</td><td class="'+cl(c.net)+'">'+usd(c.net)+'</td><td>'+px(c.r)+'</td></tr>').join('')+'</tbody></table>'
       :'<div class="empty">No closed trades yet. It looks for entries 9:35 to 11:30 am ET.</div>')
-    +'<div class="hint" style="padding:8px 12px">Simulated on Yahoo 1-minute prices, not sent to IBKR. Real fills would be worse. Updated '+esc(A.updated||'–')+'</div>';
+    +'<div class="hint" style="padding:8px 12px">'+(A.broker?'Orders go to your Alpaca paper account. Fees are estimated at IBKR rates.':'Simulated on Yahoo 1-minute prices. Add Alpaca paper keys on the NAS keys page for live news and paper orders.')+' Real fills would be worse. Updated '+esc(A.updated||'–')+'</div>';
 }
 
 function renderBots(){
